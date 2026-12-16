@@ -67,6 +67,7 @@ parts:
       - cmake
       - curl
       - libgtk-3-dev
+      - libwebp-dev
       - ninja-build
       - unzip
       - xz-utils
@@ -74,6 +75,7 @@ parts:
       - git
       - python3-yaml
     stage-packages:
+      - libwebpdecoder3
       - squashfs-tools
       - python3-yaml
     override-build: |

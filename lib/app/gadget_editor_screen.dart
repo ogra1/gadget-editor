@@ -12,6 +12,7 @@ import 'widgets/editable_text_field.dart';
 import '../services/snap_store_service.dart';
 import '../services/snap_file_service.dart';
 import '../services/snap_pack_service.dart';
+import '../services/splash_logo_service.dart';
 import '../app/widgets/arch_badge.dart';
 import 'utils/snap_name_validator.dart';
 
@@ -83,6 +84,23 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
   String? gadgetFilePath;
   // Store the snap.yaml file path for saving snap name
   String? snapFilePath;
+  // Directory of the unpacked snap (parent of meta/); the vendor splash
+  // logo lives at <extractPath>/splash/vendor-logo.png.
+  String? extractDirectoryPath;
+  // Current state of the vendor splash logo (re-read after install/remove).
+  VendorLogoInfo splashLogo = const VendorLogoInfo(present: false);
+  // Service managing splash/vendor-logo.png in the unpacked snap.
+  final SplashLogoService splashLogoService = const SplashLogoService();
+
+  /// Re-reads the vendor logo state of the currently loaded snap.
+  void _refreshSplashLogo() {
+    final extractPath = extractDirectoryPath;
+    setState(() {
+      splashLogo = extractPath != null
+          ? splashLogoService.readLogo(extractPath)
+          : const VendorLogoInfo(present: false);
+    });
+  }
 
   // Keep track of original snap name for reset functionality
   
@@ -250,9 +268,11 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
         loadedLocalSnapPath = filePath; // Store the original path
         gadgetFilePath = extracted.gadgetPath; // meta/gadget.yaml
         snapFilePath = extracted.snapPath; // meta/snap.yaml
+        extractDirectoryPath = extracted.extractPath;
         availableChannels = []; // Clear remote channels
         statusMessage = 'Local gadget snap loaded successfully';
       });
+      _refreshSplashLogo();
     } catch (e) {
       final message = _serviceErrorMessage(e);
       setState(() {
@@ -313,8 +333,10 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
           snapVersion = extracted.version.isEmpty ? null : extracted.version;
           gadgetFilePath = extracted.gadgetPath;
           snapFilePath = extracted.snapPath;
+          extractDirectoryPath = extracted.extractPath;
           statusMessage = 'Gadget parsed successfully (cached)';
         });
+        _refreshSplashLogo();
         return;
       }
 
@@ -334,8 +356,10 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
         snapVersion = extracted.version.isEmpty ? null : extracted.version;
         gadgetFilePath = extracted.gadgetPath;
         snapFilePath = extracted.snapPath;
+        extractDirectoryPath = extracted.extractPath;
         statusMessage = 'Gadget parsed successfully';
       });
+      _refreshSplashLogo();
     } catch (e) {
       final message = _serviceErrorMessage(e);
       setState(() {
@@ -636,6 +660,10 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
                 content: gadgetContent,
                 filePath: gadgetFilePath,
                 snapFilePath: snapFilePath,
+                extractPath: extractDirectoryPath,
+                splashLogo: splashLogo,
+                splashLogoService: splashLogoService,
+                onSplashLogoChanged: _refreshSplashLogo,
                 onContentChanged: (newContent) {
                   // When content changes, update the state
                   setState(() {

@@ -10,6 +10,9 @@ import 'simple_connections_editor.dart';
 import 'simple_defaults_editor.dart';
 import 'simple_kernel_cmdline_editor.dart';
 import 'simple_slots_editor.dart';
+import 'splash_section.dart';
+
+import '../../services/splash_logo_service.dart';
 
 /// Displays the content of a gadget.yaml.
 ///
@@ -28,6 +31,19 @@ class GadgetContent extends StatefulWidget {
   /// Path to `meta/snap.yaml` – the file carrying `hooks.prepare-device`
   /// (the store API key). Distinct from [filePath], which is `gadget.yaml`.
   final String? snapFilePath;
+
+  /// Directory of the unpacked snap (parent of `meta/`). Required for the
+  /// Splash Screen section, which manages `splash/vendor-logo.png` there.
+  final String? extractPath;
+
+  /// Current vendor splash logo state (owned by the parent screen).
+  final VendorLogoInfo splashLogo;
+
+  /// Service performing the splash logo file-system work.
+  final SplashLogoService splashLogoService;
+
+  /// Called after the splash logo was installed or removed.
+  final VoidCallback? onSplashLogoChanged;
   final Function(String)? onContentChanged; // Add callback for content changes
   final Function(String) onStatusUpdate; // Add status update callback
 
@@ -36,6 +52,10 @@ class GadgetContent extends StatefulWidget {
     required this.content,
     this.filePath,
     this.snapFilePath,
+    this.extractPath,
+    this.splashLogo = const VendorLogoInfo(present: false),
+    this.splashLogoService = const SplashLogoService(),
+    this.onSplashLogoChanged,
     this.onContentChanged,
     required this.onStatusUpdate,
   });
@@ -212,6 +232,22 @@ class _GadgetContentState extends State<GadgetContent> {
           ),
           const SizedBox(height: 16),
 
+          // Splash Screen section: the vendor logo Ubuntu Core shows on
+          // boot (splash/vendor-logo.png in the unpacked snap). Placed
+          // right after Boot Options because the logo only displays when
+          // the kernel command line carries `quiet splash`.
+          if (widget.extractPath != null) ...[
+            SplashSection(
+              extractPath: widget.extractPath!,
+              logoService: widget.splashLogoService,
+              logo: widget.splashLogo,
+              quietSplashPresent: _hasQuietSplash(kernelCmdline),
+              onChanged: () => widget.onSplashLogoChanged?.call(),
+              onStatusUpdate: widget.onStatusUpdate,
+            ),
+            const SizedBox(height: 16),
+          ],
+
           // Slots Section (snap.yaml, not gadget.yaml). Slots are interface
           // declarations of the gadget snap itself, so the section only
           // appears once a snap.yaml is available (it is, for every
@@ -361,6 +397,25 @@ class _GadgetContentState extends State<GadgetContent> {
   /// persists it and refreshes the rendered content. All error reporting and
   /// the read-edit-write ritual lives here so the individual delete
   /// handlers only describe *what* to change.
+  /// True when the gadget's `kernel-cmdline` contains `quiet splash`, the
+  /// kernel parameter that enables the Plymouth boot splash screen. Checks
+  /// the `allow` and `append` lists (both as single strings and as lists);
+  /// `remove` entries naturally never count.
+  bool _hasQuietSplash(dynamic kernelCmdline) {
+    if (kernelCmdline is! Map) return false;
+    for (final section in const ['allow', 'append']) {
+      final value = kernelCmdline[section];
+      if (value == null) continue;
+      final items = value is List ? value : <dynamic>[value];
+      for (final item in items) {
+        if (item.toString().contains('quiet splash')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   void _mutate(
     void Function(GadgetYaml yaml) edit,
     String successMessage,
