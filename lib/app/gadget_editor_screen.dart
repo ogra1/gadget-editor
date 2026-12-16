@@ -12,6 +12,7 @@ import 'widgets/editable_text_field.dart';
 import '../services/snap_store_service.dart';
 import '../services/snap_file_service.dart';
 import '../services/snap_pack_service.dart';
+import '../services/plymouth_theme_service.dart';
 import '../services/splash_logo_service.dart';
 import '../app/widgets/arch_badge.dart';
 import 'utils/snap_name_validator.dart';
@@ -96,6 +97,12 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
   int splashLogoRevision = 0;
   // Service managing splash/vendor-logo.png in the unpacked snap.
   final SplashLogoService splashLogoService = const SplashLogoService();
+  // Current state of the replacement Plymouth theme (re-read on load and
+  // after import/remove).
+  PlymouthThemeInfo plymouthTheme = const PlymouthThemeInfo.absent();
+  // Service managing splash/plymouth/themes/vendor/ in the unpacked snap.
+  final PlymouthThemeService plymouthThemeService =
+      const PlymouthThemeService();
 
   /// Re-reads the vendor logo state of the currently loaded snap.
   /// [bumpRevision] forces the preview to rebuild even when the logo
@@ -107,6 +114,9 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
       splashLogo = extractPath != null
           ? splashLogoService.readLogo(extractPath)
           : const VendorLogoInfo(present: false);
+      plymouthTheme = extractPath != null
+          ? plymouthThemeService.readTheme(extractPath)
+          : const PlymouthThemeInfo.absent();
       if (bumpRevision) {
         splashLogoRevision++;
       }
@@ -674,6 +684,8 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
                 extractPath: extractDirectoryPath,
                 splashLogo: splashLogo,
                 splashLogoService: splashLogoService,
+                plymouthThemeService: plymouthThemeService,
+                plymouthTheme: plymouthTheme,
                 onSplashLogoChanged: () => _refreshSplashLogo(
                   bumpRevision: true,
                 ),

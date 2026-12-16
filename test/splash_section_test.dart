@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gadget_editor/app/widgets/gadget_content.dart';
 import 'package:gadget_editor/app/widgets/splash_section.dart';
+import 'package:gadget_editor/services/plymouth_theme_service.dart';
 import 'package:gadget_editor/services/splash_logo_service.dart';
 import 'package:path/path.dart' as path;
 
@@ -91,6 +92,8 @@ void main() {
         body: SplashSection(
           extractPath: tempDir.path,
           logoService: service,
+          themeService: const PlymouthThemeService(),
+          theme: const PlymouthThemeInfo.absent(),
           logo: logo,
           logoRevision: 0,
           quietSplashPresent: quietSplash,
@@ -108,7 +111,7 @@ void main() {
       await pumpSection(tester,
           logo: const VendorLogoInfo(present: false), quietSplash: true);
 
-      expect(find.text('Splash Screen'), findsOneWidget);
+      expect(find.text('Branding'), findsOneWidget);
       expect(find.byKey(const ValueKey('splash-add-button')), findsOneWidget);
       expect(find.textContaining('quiet splash'), findsNothing);
     });
@@ -136,6 +139,8 @@ void main() {
           body: SplashSection(
             extractPath: extract.path,
             logoService: service,
+            themeService: const PlymouthThemeService(),
+            theme: const PlymouthThemeInfo.absent(),
             logo: info,
             logoRevision: 0,
             quietSplashPresent: true,
@@ -171,6 +176,8 @@ void main() {
           body: SplashSection(
             extractPath: extract.path,
             logoService: service,
+            themeService: const PlymouthThemeService(),
+            theme: const PlymouthThemeInfo.absent(),
             logo: info,
             logoRevision: 0,
             quietSplashPresent: true,
@@ -206,6 +213,8 @@ void main() {
             body: SplashSection(
               extractPath: extract.path,
               logoService: service,
+              themeService: const PlymouthThemeService(),
+              theme: const PlymouthThemeInfo.absent(),
               logo: service.readLogo(extract.path),
               logoRevision: 0,
               quietSplashPresent: true,
@@ -247,6 +256,8 @@ void main() {
               body: SplashSection(
                 extractPath: extract.path,
                 logoService: service,
+                themeService: const PlymouthThemeService(),
+                theme: const PlymouthThemeInfo.absent(),
                 logo: service.readLogo(extract.path),
                 logoRevision: revision,
                 quietSplashPresent: true,
@@ -303,6 +314,8 @@ void main() {
           body: SplashSection(
             extractPath: extract.path,
             logoService: service,
+            themeService: const PlymouthThemeService(),
+            theme: const PlymouthThemeInfo.absent(),
             logo: service.readLogo(extract.path),
             logoRevision: 0,
             quietSplashPresent: true,
@@ -320,6 +333,168 @@ void main() {
 
       expect(changed, 0);
       expect(service.readLogo(extract.path).present, isTrue);
+    });
+  });
+
+  group('Plymouth theme sub-block', () {
+    /// Writes a valid theme into [extract] under the fixed theme path.
+    void writeTheme(String extract, {String name = 'My Theme'}) {
+      final themeDir = Directory(
+        path.join(extract, PlymouthThemeService.themeRelativePath),
+      )..createSync(recursive: true);
+      File(path.join(themeDir.path, 'vendor.plymouth')).writeAsStringSync('''
+[Plymouth Theme]
+Name=$name
+ModuleName=script
+
+[script]
+ScriptFile=/run/mnt/gadget/splash/plymouth/themes/vendor/vendor.script
+''');
+      File(path.join(themeDir.path, 'vendor.script')).writeAsStringSync('');
+    }
+
+    testWidgets('empty state shows the import button and the override note',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SplashSection(
+            extractPath: tempDir.path,
+            logoService: service,
+            themeService: const PlymouthThemeService(),
+            theme: const PlymouthThemeInfo.absent(),
+            logo: const VendorLogoInfo(present: false),
+            logoRevision: 0,
+            quietSplashPresent: true,
+            onChanged: () {},
+            onStatusUpdate: (_) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Plymouth theme'), findsOneWidget);
+      expect(
+        find.textContaining('Overrides the built-in splash'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('theme-import-button')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('populated state shows name, file count and actions',
+        (tester) async {
+      final extract = Directory(path.join(tempDir.path, 'extract'))
+        ..createSync(recursive: true);
+      writeTheme(extract.path);
+      final themeInfo = const PlymouthThemeService().readTheme(extract.path);
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SplashSection(
+            extractPath: extract.path,
+            logoService: service,
+            themeService: const PlymouthThemeService(),
+            theme: themeInfo,
+            logo: const VendorLogoInfo(present: false),
+            logoRevision: 0,
+            quietSplashPresent: true,
+            onChanged: () {},
+            onStatusUpdate: (_) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('My Theme'), findsOneWidget);
+      expect(find.text('2 files'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('theme-remove-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('theme-import-button')),
+        findsNothing,
+      );
+      // No warnings -> no error-coloured rows.
+      expect(find.textContaining('vendor.plymouth'), findsNothing);
+    });
+
+    testWidgets('validation warnings are listed', (tester) async {
+      final extract = Directory(path.join(tempDir.path, 'extract'))
+        ..createSync(recursive: true);
+      final themeDir = Directory(
+        path.join(extract.path, PlymouthThemeService.themeRelativePath),
+      )..createSync(recursive: true);
+      // Wrong config name on purpose.
+      File(path.join(themeDir.path, 'other.plymouth'))
+          .writeAsStringSync('[Plymouth Theme]\nName=X\n');
+      final themeInfo = const PlymouthThemeService().readTheme(extract.path);
+      expect(themeInfo.warnings, isNotEmpty);
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SplashSection(
+            extractPath: extract.path,
+            logoService: service,
+            themeService: const PlymouthThemeService(),
+            theme: themeInfo,
+            logo: const VendorLogoInfo(present: false),
+            logoRevision: 0,
+            quietSplashPresent: true,
+            onChanged: () {},
+            onStatusUpdate: (_) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('vendor.plymouth'), findsWidgets);
+    });
+
+    testWidgets('remove asks for confirmation and reports the removal',
+        (tester) async {
+      final extract = Directory(path.join(tempDir.path, 'extract'))
+        ..createSync(recursive: true);
+      writeTheme(extract.path);
+
+      final statuses = <String>[];
+      final changed = <int>[];
+      await tester.runAsync(() async {
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: SplashSection(
+              extractPath: extract.path,
+              logoService: service,
+              themeService: const PlymouthThemeService(),
+              theme: const PlymouthThemeService().readTheme(extract.path),
+              logo: const VendorLogoInfo(present: false),
+              logoRevision: 0,
+              quietSplashPresent: true,
+              onChanged: () => changed.add(changed.length),
+              onStatusUpdate: statuses.add,
+            ),
+          ),
+        ));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('theme-remove-button')));
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Remove Plymouth theme'), findsOneWidget);
+
+        await tester.tap(find.text('Remove'));
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        await tester.pump();
+        await tester.pump();
+      });
+
+      expect(changed, hasLength(1));
+      expect(statuses, contains('Plymouth theme removed'));
+      expect(
+        const PlymouthThemeService().readTheme(extract.path).present,
+        isFalse,
+      );
     });
   });
 
@@ -346,7 +521,7 @@ void main() {
       await pumpContent(tester, content: _yamlWithSplashParam,
           extractPath: tempDir.path);
 
-      expect(find.text('Splash Screen'), findsOneWidget);
+      expect(find.text('Branding'), findsOneWidget);
       expect(find.text('Boot Options'), findsOneWidget);
       // quiet splash is present in the document -> no hint.
       expect(find.textContaining('Add "quiet splash"'), findsNothing);
@@ -357,7 +532,7 @@ void main() {
       await pumpContent(tester, content: _yamlNoSplashParam,
           extractPath: tempDir.path);
 
-      expect(find.text('Splash Screen'), findsOneWidget);
+      expect(find.text('Branding'), findsOneWidget);
       expect(find.textContaining('Add "quiet splash"'), findsOneWidget);
       // The hint must point at the "append" list specifically.
       expect(find.textContaining('"append"'), findsOneWidget);
@@ -366,7 +541,7 @@ void main() {
     testWidgets('section is hidden without an extract path', (tester) async {
       await pumpContent(tester, content: _yamlWithSplashParam);
 
-      expect(find.text('Splash Screen'), findsNothing);
+      expect(find.text('Branding'), findsNothing);
     });
 
     testWidgets('separate quiet and splash entries count as present',

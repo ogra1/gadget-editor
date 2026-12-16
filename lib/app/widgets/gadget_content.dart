@@ -12,6 +12,7 @@ import 'simple_kernel_cmdline_editor.dart';
 import 'simple_slots_editor.dart';
 import 'splash_section.dart';
 
+import '../../services/plymouth_theme_service.dart';
 import '../../services/splash_logo_service.dart';
 
 /// Displays the content of a gadget.yaml.
@@ -47,6 +48,12 @@ class GadgetContent extends StatefulWidget {
   /// Service performing the splash logo file-system work.
   final SplashLogoService splashLogoService;
 
+  /// Service managing the replacement Plymouth theme.
+  final PlymouthThemeService plymouthThemeService;
+
+  /// Current Plymouth theme state (owned by the parent screen).
+  final PlymouthThemeInfo plymouthTheme;
+
   /// Called after the splash logo was installed or removed.
   final VoidCallback? onSplashLogoChanged;
   final Function(String)? onContentChanged; // Add callback for content changes
@@ -61,6 +68,8 @@ class GadgetContent extends StatefulWidget {
     this.splashLogo = const VendorLogoInfo(present: false),
     this.splashLogoRevision = 0,
     this.splashLogoService = const SplashLogoService(),
+    this.plymouthThemeService = const PlymouthThemeService(),
+    this.plymouthTheme = const PlymouthThemeInfo.absent(),
     this.onSplashLogoChanged,
     this.onContentChanged,
     required this.onStatusUpdate,
@@ -246,6 +255,8 @@ class _GadgetContentState extends State<GadgetContent> {
             SplashSection(
               extractPath: widget.extractPath!,
               logoService: widget.splashLogoService,
+              themeService: widget.plymouthThemeService,
+              theme: widget.plymouthTheme,
               logo: widget.splashLogo,
               logoRevision: widget.splashLogoRevision,
               quietSplashPresent: _hasQuietSplash(kernelCmdline),

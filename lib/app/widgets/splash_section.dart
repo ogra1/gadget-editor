@@ -5,10 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as path;
 import 'package:yaru/yaru.dart';
 
+import '../../services/plymouth_theme_service.dart';
 import '../../services/splash_logo_service.dart';
 
-/// The "Splash Screen" section card: manages the vendor logo Ubuntu Core
-/// shows on boot (`splash/vendor-logo.png` in the gadget snap).
+/// The "Branding" section card: manages how the device is branded on
+/// boot — the vendor logo Ubuntu Core shows on the splash screen
+/// (`splash/vendor-logo.png` in the gadget snap) and an optional
+/// replacement Plymouth theme.
 ///
 /// The card follows the same visual language as the other sections (tinted
 /// icon chip + title, surface-filled rounded card). It offers:
@@ -16,17 +19,28 @@ import '../../services/splash_logo_service.dart';
 ///   * a checkerboard preview thumbnail plus dimensions / 2:1 guidance and
 ///     a replace + remove action once a logo is installed,
 ///   * a hint when the logo will not actually be shown because the kernel
-///     command line lacks `quiet splash` ([quietSplashPresent]).
+///     command line lacks `quiet splash` ([quietSplashPresent]),
+///   * a "Plymouth theme" sub-block below the logo: import a replacement
+///     theme directory (`splash/plymouth/themes/vendor/`), see its
+///     validation state, and replace or remove it. A replacement theme
+///     overrides the built-in splash, so the vendor logo is ignored while
+///     one is installed (the UI says so).
 ///
-/// All file-system work is delegated to [logoService]; the widget only
-/// reports status through [onStatusUpdate] and asks the parent to refresh
-/// through [onChanged].
+/// All file-system work is delegated to [logoService] and [themeService];
+/// the widget only reports status through [onStatusUpdate] and asks the
+/// parent to refresh through [onChanged].
 class SplashSection extends StatefulWidget {
   /// Path of the unpacked snap directory (the parent of `meta/`).
   final String extractPath;
 
   /// Service performing the file-system work.
   final SplashLogoService logoService;
+
+  /// Service managing the replacement Plymouth theme.
+  final PlymouthThemeService themeService;
+
+  /// Current Plymouth theme state, owned by the parent.
+  final PlymouthThemeInfo theme;
 
   /// Current logo state, owned by the parent so it survives rebuilds.
   final VendorLogoInfo logo;
@@ -52,6 +66,8 @@ class SplashSection extends StatefulWidget {
     super.key,
     required this.extractPath,
     required this.logoService,
+    required this.themeService,
+    required this.theme,
     required this.logo,
     required this.logoRevision,
     required this.quietSplashPresent,
@@ -145,6 +161,63 @@ class _SplashSectionState extends State<SplashSection> {
     }
   }
 
+  /// Picks a theme directory on disk and imports it into the snap.
+  Future<void> _importTheme() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final directory = await getDirectoryPath();
+      if (directory == null) {
+        return;
+      }
+      await widget.themeService.importTheme(widget.extractPath, directory);
+      widget.onStatusUpdate(
+        'Plymouth theme imported (${path.basename(directory)})',
+      );
+      widget.onChanged();
+    } catch (e) {
+      widget.onStatusUpdate('Error importing Plymouth theme: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _removeTheme() async {
+    if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remove Plymouth theme'),
+        content: const Text(
+          'Are you sure you want to remove the custom Plymouth theme from '
+          'this gadget snap?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (!(confirmed ?? false)) return;
+    if (!mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.themeService.removeTheme(widget.extractPath);
+      widget.onStatusUpdate('Plymouth theme removed');
+      widget.onChanged();
+    } catch (e) {
+      widget.onStatusUpdate('Error removing Plymouth theme: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -179,7 +252,7 @@ class _SplashSectionState extends State<SplashSection> {
                 const SizedBox(width: 12),
                 const Expanded(
                   child: Text(
-                    'Splash Screen',
+                    'Branding',
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 16,
@@ -207,9 +280,144 @@ class _SplashSectionState extends State<SplashSection> {
               _buildPopulated(context)
             else
               _buildEmpty(context),
+            const SizedBox(height: 14),
+            // Divider + "Plymouth theme" sub-block: the advanced route
+            // that replaces the built-in splash entirely.
+            Divider(height: 1, color: Theme.of(context).dividerColor),
+            const SizedBox(height: 12),
+            _buildThemeSubBlock(context),
           ],
         ),
       ),
+    );
+  }
+
+  /// The Plymouth theme sub-block: a muted caption plus import state.
+  Widget _buildThemeSubBlock(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final theme = widget.theme;
+    return Column(
+      key: const ValueKey('plymouth-theme-block'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Text(
+              'Plymouth theme',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              'splash/plymouth/themes/vendor/',
+              style: TextStyle(
+                fontSize: 11,
+                fontFamily: 'monospace',
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Optional replacement splash theme (Scripts plugin only). '
+          'Overrides the built-in splash and the vendor logo above.',
+          style: TextStyle(
+            fontSize: 12,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 8),
+        if (theme.present)
+          _buildThemePopulated(context)
+        else
+          OutlinedButton.icon(
+            key: const ValueKey('theme-import-button'),
+            onPressed: _busy ? null : _importTheme,
+            icon: const Icon(YaruIcons.plus, size: 16),
+            label: const Text('Import theme…'),
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              foregroundColor: scheme.onSurface,
+              side: BorderSide(color: Theme.of(context).dividerColor),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Populated theme state: name, file count, validation warnings and
+  /// replace/remove actions.
+  Widget _buildThemePopulated(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final theme = widget.theme;
+    final ok = theme.warnings.isEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(
+              ok ? Icons.check_circle_outline : Icons.warning_amber_outlined,
+              size: 16,
+              color: ok ? scheme.primary : scheme.error,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                theme.themeName ?? theme.configName ?? 'vendor',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            Text(
+              '${theme.fileCount} file${theme.fileCount == 1 ? '' : 's'}',
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            IconButton(
+              key: const ValueKey('theme-replace-button'),
+              tooltip: 'Replace theme',
+              icon: const Icon(YaruIcons.plus, size: 18),
+              onPressed: _busy ? null : _importTheme,
+            ),
+            IconButton(
+              key: const ValueKey('theme-remove-button'),
+              tooltip: 'Remove theme',
+              icon: const Icon(Icons.delete_outline, size: 18),
+              onPressed: _busy ? null : _removeTheme,
+            ),
+          ],
+        ),
+        for (final warning in theme.warnings)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.info_outline,
+                  size: 13,
+                  color: scheme.error,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    warning,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
