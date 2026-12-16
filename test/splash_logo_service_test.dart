@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gadget_editor/services/splash_logo_service.dart';
 import 'package:path/path.dart' as path;
@@ -34,6 +35,9 @@ Uint8List _png(int width, int height) {
 }
 
 void main() {
+  // The eviction test touches imageCache, which needs the painting binding.
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late Directory tempDir;
   late SplashLogoService service;
 
@@ -146,6 +150,35 @@ void main() {
       );
     });
 
+    test('evicts the path-keyed image cache entry after installing',
+        () async {
+      final extract = Directory(path.join(tempDir.path, 'extract'))
+        ..createSync(recursive: true);
+      final target =
+          File(path.join(extract.path, 'splash', 'vendor-logo.png'));
+
+      // Simulate a preview that already decoded the OLD bytes at the
+      // target path: put a FileImage for that path into the cache.
+      imageCache.clear();
+      target.parent.createSync(recursive: true);
+      target.writeAsBytesSync(_png(800, 400));
+      final staleProvider = FileImage(target);
+      // Seed the cache the way a rendered preview would: a completer for
+      // the path-keyed provider (contents irrelevant; only the key matters).
+      imageCache.putIfAbsent(staleProvider, () => _SeedCompleter());
+      expect(imageCache.containsKey(staleProvider), isTrue);
+
+      // Install new bytes at the same path through the service.
+      await service.installLogo(
+        extract.path,
+        writeSource('new.png', _png(640, 320)),
+      );
+
+      // The stale entry must be gone so the next load re-reads the file.
+      expect(imageCache.containsKey(staleProvider), isFalse);
+      imageCache.clear();
+    });
+
     test('rejects a non-PNG file (magic bytes check)', () async {
       final extract = Directory(path.join(tempDir.path, 'extract'))
         ..createSync();
@@ -202,4 +235,13 @@ void main() {
       expect(await service.removeLogo(extract.path), isFalse);
     });
   });
+}
+/// Minimal [ImageStreamCompleter] used only to seed the image cache in
+/// tests (the cache is keyed by the provider; the completer is never read).
+class _SeedCompleter extends ImageStreamCompleter {
+  @override
+  void addListener(ImageStreamListener listener) {}
+
+  @override
+  void removeListener(ImageStreamListener listener) {}
 }

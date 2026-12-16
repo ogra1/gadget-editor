@@ -92,6 +92,7 @@ void main() {
           extractPath: tempDir.path,
           logoService: service,
           logo: logo,
+          logoRevision: 0,
           quietSplashPresent: quietSplash,
           onChanged: () {},
           onStatusUpdate: (_) {},
@@ -136,6 +137,7 @@ void main() {
             extractPath: extract.path,
             logoService: service,
             logo: info,
+            logoRevision: 0,
             quietSplashPresent: true,
             onChanged: () {},
             onStatusUpdate: (_) {},
@@ -144,7 +146,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('splash-preview')), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
       expect(find.text('vendor-logo.png'), findsOneWidget);
       expect(find.textContaining('800×400'), findsOneWidget);
       expect(find.textContaining('2:1 ✓'), findsOneWidget);
@@ -170,6 +172,7 @@ void main() {
             extractPath: extract.path,
             logoService: service,
             logo: info,
+            logoRevision: 0,
             quietSplashPresent: true,
             onChanged: () {},
             onStatusUpdate: (_) {},
@@ -204,6 +207,7 @@ void main() {
               extractPath: extract.path,
               logoService: service,
               logo: service.readLogo(extract.path),
+              logoRevision: 0,
               quietSplashPresent: true,
               onChanged: () => changed.add(changed.length),
               onStatusUpdate: statuses.add,
@@ -228,6 +232,62 @@ void main() {
       expect(service.readLogo(extract.path).present, isFalse);
     });
 
+    testWidgets('a bumped logoRevision rebuilds the preview image',
+        (tester) async {
+      final extract = Directory(path.join(tempDir.path, 'extract'))
+        ..createSync(recursive: true);
+      final splash = Directory(path.join(extract.path, 'splash'))
+        ..createSync();
+      final logoFile = File(path.join(splash.path, 'vendor-logo.png'))
+        ..writeAsBytesSync(_png(800, 400));
+
+      var revision = 0;
+      Widget build() => MaterialApp(
+            home: Scaffold(
+              body: SplashSection(
+                extractPath: extract.path,
+                logoService: service,
+                logo: service.readLogo(extract.path),
+                logoRevision: revision,
+                quietSplashPresent: true,
+                onChanged: () {},
+                onStatusUpdate: (_) {},
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(build());
+      await tester.pumpAndSettle();
+
+      final first = tester.widget<Image>(find.byType(Image));
+      expect(first.image, isA<FileImage>());
+      final firstFileImage = first.image as FileImage;
+      expect(first.key, const ValueKey<int>(0));
+
+      // Simulate what the screen does after install/replace/remove:
+      // new bytes at the same path + a bumped revision.
+      await tester.runAsync(() async {
+        logoFile.writeAsBytesSync(_png(640, 320));
+      });
+      revision++;
+      await tester.pumpWidget(build());
+      await tester.pumpAndSettle();
+
+      final second = tester.widget<Image>(find.byType(Image));
+      // The key change forces a new Element, so the ImageProvider must be
+      // a fresh instance - a cached/reused one would keep the stale bitmap.
+      expect(
+        identical(second.image, firstFileImage),
+        isFalse,
+        reason: 'preview must rebuild when the revision bumps',
+      );
+      expect(second.key, const ValueKey<int>(1));
+      expect(
+        (second.image as FileImage).file.path,
+        logoFile.path,
+      );
+    });
+
     testWidgets('cancel on the confirmation dialog keeps the logo',
         (tester) async {
       final extract = Directory(path.join(tempDir.path, 'extract'))
@@ -244,6 +304,7 @@ void main() {
             extractPath: extract.path,
             logoService: service,
             logo: service.readLogo(extract.path),
+            logoRevision: 0,
             quietSplashPresent: true,
             onChanged: () => changed++,
             onStatusUpdate: (_) {},
@@ -298,6 +359,8 @@ void main() {
 
       expect(find.text('Splash Screen'), findsOneWidget);
       expect(find.textContaining('Add "quiet splash"'), findsOneWidget);
+      // The hint must point at the "append" list specifically.
+      expect(find.textContaining('"append"'), findsOneWidget);
     });
 
     testWidgets('section is hidden without an extract path', (tester) async {
@@ -306,19 +369,51 @@ void main() {
       expect(find.text('Splash Screen'), findsNothing);
     });
 
-    testWidgets('quiet splash inside an allow list counts as present',
+    testWidgets('separate quiet and splash entries count as present',
+        (tester) async {
+      // The common workflow: two separate list entries, not one string.
+      const yaml = '''
+volumes:
+  pc:
+    bootloader: grub
+kernel-cmdline:
+  append:
+    - quiet
+    - splash
+''';
+      await pumpContent(tester, content: yaml, extractPath: tempDir.path);
+
+      expect(find.textContaining('Add "quiet splash"'), findsNothing);
+    });
+
+    testWidgets('only one of quiet/splash keeps the hint visible',
         (tester) async {
       const yaml = '''
 volumes:
   pc:
     bootloader: grub
 kernel-cmdline:
-  allow:
-    - quiet splash loglevel=3
+  append:
+    - quiet
 ''';
       await pumpContent(tester, content: yaml, extractPath: tempDir.path);
 
-      expect(find.textContaining('Add "quiet splash"'), findsNothing);
+      expect(find.textContaining('Add "quiet splash"'), findsOneWidget);
+    });
+
+    testWidgets('a remove entry does not count as present', (tester) async {
+      const yaml = '''
+volumes:
+  pc:
+    bootloader: grub
+kernel-cmdline:
+  remove:
+    - quiet
+    - splash
+''';
+      await pumpContent(tester, content: yaml, extractPath: tempDir.path);
+
+      expect(find.textContaining('Add "quiet splash"'), findsOneWidget);
     });
   });
 }

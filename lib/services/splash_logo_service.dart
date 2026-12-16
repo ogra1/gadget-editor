@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as path;
 
 /// Result of inspecting the vendor logo of an unpacked gadget snap.
@@ -93,7 +94,10 @@ class SplashLogoService {
   /// [extractPath], replacing any previous logo.
   ///
   /// Validates that the source exists and is a PNG (by magic bytes) before
-  /// touching the extraction directory.
+  /// touching the extraction directory. After writing, the target path is
+  /// evicted from Flutter's image cache: the cache is keyed by path, so
+  /// without eviction the preview would keep showing the previously
+  /// decoded picture at the same path.
   Future<VendorLogoInfo> installLogo(
     String extractPath,
     String sourcePath,
@@ -111,6 +115,7 @@ class SplashLogoService {
     await splashDir.create(recursive: true);
     final target = File(path.join(splashDir.path, logoFileName));
     await source.copy(target.path);
+    evictCachedLogo(target);
     return readLogo(extractPath);
   }
 
@@ -123,6 +128,7 @@ class SplashLogoService {
       return false;
     }
     await file.delete();
+    evictCachedLogo(file);
     // Tidy up: drop the directory when nothing else lives in it.
     try {
       if (await splashDir.list().isEmpty) {
@@ -132,6 +138,24 @@ class SplashLogoService {
       // Leaving an empty splash/ behind is harmless.
     }
     return true;
+  }
+
+  /// Drops any cached decode of [logoFile] from Flutter's image cache.
+  ///
+  /// [ImageCache] is keyed by the provider's URL — for [FileImage] that is
+  /// the file path — so replacing the bytes at `splash/vendor-logo.png`
+  /// would otherwise keep serving the old bitmap. Evicting the path forces
+  /// the next load to re-read and re-decode the file.
+  void evictCachedLogo(File logoFile) {
+    // PaintingBinding.instance is non-nullable but throws when no binding
+    // was initialized (pure-Dart service tests). Guard via runZoned-free
+    // try/catch on the accessor itself.
+    try {
+      imageCache.evict(FileImage(logoFile));
+    } catch (_) {
+      // No binding in this context (e.g. headless service test); the UI
+      // always runs with the Flutter binding installed.
+    }
   }
 
   /// True when [file] starts with the PNG magic bytes.

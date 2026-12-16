@@ -39,6 +39,11 @@ class GadgetContent extends StatefulWidget {
   /// Current vendor splash logo state (owned by the parent screen).
   final VendorLogoInfo splashLogo;
 
+  /// Bumped by the parent after every logo install/replace/remove; keys
+  /// the preview image so replaced files are re-decoded (see
+  /// [SplashSection.logoRevision]).
+  final int splashLogoRevision;
+
   /// Service performing the splash logo file-system work.
   final SplashLogoService splashLogoService;
 
@@ -54,6 +59,7 @@ class GadgetContent extends StatefulWidget {
     this.snapFilePath,
     this.extractPath,
     this.splashLogo = const VendorLogoInfo(present: false),
+    this.splashLogoRevision = 0,
     this.splashLogoService = const SplashLogoService(),
     this.onSplashLogoChanged,
     this.onContentChanged,
@@ -241,6 +247,7 @@ class _GadgetContentState extends State<GadgetContent> {
               extractPath: widget.extractPath!,
               logoService: widget.splashLogoService,
               logo: widget.splashLogo,
+              logoRevision: widget.splashLogoRevision,
               quietSplashPresent: _hasQuietSplash(kernelCmdline),
               onChanged: () => widget.onSplashLogoChanged?.call(),
               onStatusUpdate: widget.onStatusUpdate,
@@ -397,23 +404,29 @@ class _GadgetContentState extends State<GadgetContent> {
   /// persists it and refreshes the rendered content. All error reporting and
   /// the read-edit-write ritual lives here so the individual delete
   /// handlers only describe *what* to change.
-  /// True when the gadget's `kernel-cmdline` contains `quiet splash`, the
-  /// kernel parameter that enables the Plymouth boot splash screen. Checks
-  /// the `allow` and `append` lists (both as single strings and as lists);
-  /// `remove` entries naturally never count.
+  /// True when the gadget's `kernel-cmdline` enables the Plymouth boot
+  /// splash screen, i.e. BOTH the `quiet` and `splash` kernel parameters
+  /// are present in the `allow` or `append` lists (`remove` entries never
+  /// count).
+  ///
+  /// The common workflow adds them as two separate list entries
+  /// (`- quiet` and `- splash`), so detection works on whitespace-
+  /// separated TOKENS, not on the literal string "quiet splash": each
+  /// list item is split on whitespace and every token is collected.
+  /// Handles both the list form (`append: [quiet, splash]`) and the
+  /// single-string form (`append: "quiet splash"`).
   bool _hasQuietSplash(dynamic kernelCmdline) {
     if (kernelCmdline is! Map) return false;
+    final tokens = <String>{};
     for (final section in const ['allow', 'append']) {
       final value = kernelCmdline[section];
       if (value == null) continue;
       final items = value is List ? value : <dynamic>[value];
       for (final item in items) {
-        if (item.toString().contains('quiet splash')) {
-          return true;
-        }
+        tokens.addAll(item.toString().split(RegExp(r'\s+')));
       }
     }
-    return false;
+    return tokens.contains('quiet') && tokens.contains('splash');
   }
 
   void _mutate(

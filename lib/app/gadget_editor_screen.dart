@@ -89,16 +89,27 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
   String? extractDirectoryPath;
   // Current state of the vendor splash logo (re-read after install/remove).
   VendorLogoInfo splashLogo = const VendorLogoInfo(present: false);
+  // Bumped on every logo install/replace/remove. The preview Image is
+  // keyed by it: Flutter caches decoded images per URL (path), so without
+  // a changing key the thumbnail would keep showing the first picture
+  // even after the file at that path was replaced.
+  int splashLogoRevision = 0;
   // Service managing splash/vendor-logo.png in the unpacked snap.
   final SplashLogoService splashLogoService = const SplashLogoService();
 
   /// Re-reads the vendor logo state of the currently loaded snap.
-  void _refreshSplashLogo() {
+  /// [bumpRevision] forces the preview to rebuild even when the logo
+  /// path is unchanged (install/replace/remove); loading a new snap only
+  /// re-reads.
+  void _refreshSplashLogo({bool bumpRevision = false}) {
     final extractPath = extractDirectoryPath;
     setState(() {
       splashLogo = extractPath != null
           ? splashLogoService.readLogo(extractPath)
           : const VendorLogoInfo(present: false);
+      if (bumpRevision) {
+        splashLogoRevision++;
+      }
     });
   }
 
@@ -663,7 +674,10 @@ class GadgetEditorScreenState extends State<GadgetEditorScreen> {
                 extractPath: extractDirectoryPath,
                 splashLogo: splashLogo,
                 splashLogoService: splashLogoService,
-                onSplashLogoChanged: _refreshSplashLogo,
+                onSplashLogoChanged: () => _refreshSplashLogo(
+                  bumpRevision: true,
+                ),
+                splashLogoRevision: splashLogoRevision,
                 onContentChanged: (newContent) {
                   // When content changes, update the state
                   setState(() {

@@ -31,6 +31,12 @@ class SplashSection extends StatefulWidget {
   /// Current logo state, owned by the parent so it survives rebuilds.
   final VendorLogoInfo logo;
 
+  /// Bumped by the parent after every install/replace/remove. The preview
+  /// image is keyed by it so new bytes at the same path bypass Flutter's
+  /// per-URL image cache (a constant key + same path would keep showing
+  /// the first decoded picture forever).
+  final int logoRevision;
+
   /// True when the gadget's kernel-cmdline contains `quiet splash` (the
   /// parameter that actually enables the splash screen). Drives the hint.
   final bool quietSplashPresent;
@@ -47,6 +53,7 @@ class SplashSection extends StatefulWidget {
     required this.extractPath,
     required this.logoService,
     required this.logo,
+    required this.logoRevision,
     required this.quietSplashPresent,
     required this.onChanged,
     required this.onStatusUpdate,
@@ -244,7 +251,11 @@ class _SplashSectionState extends State<SplashSection> {
           child: readable
               ? Image.file(
                   file,
-                  key: const ValueKey('splash-preview'),
+                  // Keyed by the parent-bumped revision: the service
+                  // evicts the path-keyed image-cache entry on every
+                  // install/replace/remove, and this key forces a new
+                  // ImageStream so the preview re-reads the new bytes.
+                  key: ValueKey<int>(widget.logoRevision),
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const _PreviewFallback(),
                 )
@@ -331,7 +342,7 @@ class _QuietSplashHint extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              'Add "quiet splash" to the kernel command line (Boot Options) '
+              'Add "quiet splash" to the "append" list under Boot Options '
               'to display the splash screen.',
               style: TextStyle(
                 fontSize: 12,
